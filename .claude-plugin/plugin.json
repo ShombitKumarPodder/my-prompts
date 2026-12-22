@@ -1,6 +1,6 @@
 {
   "name": "my-prompts",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Lists every prompt you sent in this chat, with the time, in a side panel. Uses no tokens",
   "types": "./types/index.d.ts",
   "author": {

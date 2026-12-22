@@ -114,12 +114,18 @@ test('a pin is kept by the prompt\'s time, and the list follows the log on its o
   await clock.settle()
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Button', key: 'pin:u2b', text: /📌/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'pin:u1' })).toBeFalsy() // The circles are off until asked for.
+  await ui.press({ key: 'circles' })
   expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /○/ })).toBeTruthy()
 
   await ui.press({ key: 'pin:u1' })
   await ui.press({ key: 'pin:u2b' })
   expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /📌/ })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'pin:u2b', text: /○/ })).toBeTruthy()
+
+  await ui.press({ key: 'circles' })
+  expect(await ui.find({ type: 'Button', key: 'pin:u2b' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /📌/ })).toBeTruthy()
 
   log.text += ask('u9', '20', 'sent later')
   await clock.advance(3000)
@@ -145,13 +151,13 @@ test('a pin set on a reply goes to the prompt it answers', async ($, on) => {
   const onReply = await menu('msg_1x-0') // Named by its message.
   await onReply.press({ key: 'pin' })
   expect(await pane.find({ type: 'Button', key: 'pin:a', text: /📌/ })).toBeTruthy()
-  expect(await pane.find({ type: 'Button', key: 'pin:b', text: /○/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Button', key: 'pin:b' })).toBeFalsy()
   expect(await onReply.find({ type: 'Button', text: /^Unpin/ })).toBeTruthy()
   await onReply.unmount()
 
   const sameReply = await menu('r1') // Named by its line in the log.
   await sameReply.press({ key: 'pin' })
-  expect(await pane.find({ type: 'Button', key: 'pin:a', text: /○/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Button', key: 'pin:a' })).toBeFalsy()
   await sameReply.unmount()
 
   const unknown = await menu('elsewhere')

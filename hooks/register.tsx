@@ -8,9 +8,9 @@ import type { Prompt } from './prompts'
 const PANE = 'my-prompts'
 const TITLE = 'My prompts'
 const CHUNK = 4 * 1024 * 1024
-const START: View = { rev: 0, filter: '', openId: '', pins: [] }
+const START: View = { rev: 0, filter: '', openId: '', saved: [] }
 
-const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape: 'view-4' })
+const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape: 'view-5' })
 
 let path = ''
 let offset = 0
@@ -20,9 +20,6 @@ let replies = new Map<string, number>()
 let lastAt = 0
 let running: Promise<void> | undefined
 let jumping = false
-
-/** Every pin, from any chat. A fork keeps its prompts' times, so it keeps their pins. */
-const readPins = async ($: EngineInterface) => (await $.store.keys()).map(Number)
 
 /** Reads what the chat's log gained since the last time. */
 async function readNew($: EngineInterface): Promise<void> {
@@ -60,10 +57,11 @@ async function readNew($: EngineInterface): Promise<void> {
     offset += new TextEncoder().encode(whole).length
   }
   prompts = merge(prompts, found)
-  const pins = await readPins($)
+  // Pins from any chat: a fork keeps its prompts' times, so it keeps their pins.
+  const saved = await $.store.keys()
   // Redraw only for a change: this runs every few seconds.
-  if (!isNew && found.length === 0 && String(pins) === String((await read($, view)).pins)) return
-  await update($, view, v => ({ ...v, pins, rev: v.rev + 1 }))
+  if (!isNew && found.length === 0 && String(saved) === String((await read($, view)).saved)) return
+  await update($, view, v => ({ ...v, saved, rev: v.rev + 1 }))
 }
 
 function refresh($: EngineInterface): Promise<void> {
@@ -100,12 +98,12 @@ async function jump($: EngineInterface, prompt: Prompt, surface: any): Promise<v
   })
 }
 
-async function togglePin($: EngineInterface, at: number): Promise<void> {
-  const key = String(at)
+/** Saves or forgets a prompt's time (its pin), or `circles`. */
+async function toggle($: EngineInterface, key: string): Promise<void> {
   if ((await $.store.get(key)) === undefined) await $.store.set(key, true)
   else await $.store.delete(key)
-  const pins = await readPins($)
-  await update($, view, v => ({ ...v, pins }))
+  const saved = await $.store.keys()
+  await update($, view, v => ({ ...v, saved }))
 }
 
 /** The time of the prompt a reply's row in the chat answers. The row's id holds one of the reply's names. */
@@ -116,9 +114,9 @@ async function pinFromReply($: EngineInterface, rowId: string): Promise<void> {
   const at = promptAtOf(rowId)
   const prompt = prompts.find(p => p.at === at)
   if (!prompt) return void $.ui.toast('Could not tell which prompt that reply answers.')
-  await togglePin($, prompt.at)
-  const { pins } = await read($, view)
-  $.ui.toast(`${pins.includes(prompt.at) ? 'Pinned' : 'Unpinned'}: ${searchWords(prompt.text)}`)
+  await toggle($, String(prompt.at))
+  const { saved } = await read($, view)
+  $.ui.toast(`${saved.includes(String(prompt.at)) ? 'Pinned' : 'Unpinned'}: ${searchWords(prompt.text)}`)
 }
 
 export const register: Register = on => {
@@ -142,7 +140,7 @@ export const register: Register = on => {
     if (row?.component !== 'AssistantMessage') return next(e)
     const { Button } = $.ui.resolve(e)
     const at = promptAtOf(row.requestId)
-    const isPinned = at !== undefined && (await read($, view)).pins.includes(at)
+    const isPinned = (await read($, view)).saved.includes(String(at))
     return (
       <Button key="pin" onPress={() => pinFromReply($, row.requestId)}>
         {isPinned ? 'Unpin in My prompts' : 'Pin in My prompts'}
@@ -153,6 +151,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
     const v = await read($, view)
+    const hasCircles = v.saved.includes('circles')
     const want = v.filter.trim().toLowerCase()
     const shown = prompts.filter(p => p.text.toLowerCase().includes(want)).reverse()
     const days = [...new Set(shown.map(p => dayOf(p.at)))]
@@ -162,8 +161,13 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         <Input key="filter" placeholder="Search your prompts" value={v.filter} onInput={setFilter} onSubmit={setFilter} />
         <Text dimColor size="footnote">
-          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. Click one to jump to it, or ○ to pin it.
+          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. Click one to jump to it.
         </Text>
+        <Button key="circles" plain onPress={() => toggle($, 'circles')}>
+          <Text dimColor size="footnote">
+            {hasCircles ? 'Hide ○' : 'Show ○ for pinning'}
+          </Text>
+        </Button>
         {days.map(day => (
           <Box flexDirection="column">
             <Text weight="semibold">{day}</Text>
@@ -173,12 +177,14 @@ export const register: Register = on => {
                 const words = p.text.replace(/\s+/g, ' ')
                 const line = words.length > 90 ? `${words.slice(0, 89)}…` : words
                 const label = `${timeOf(p.at)} ${line}`
-                const isPinned = v.pins.includes(p.at)
+                const isPinned = v.saved.includes(String(p.at))
                 return (
                   <Box flexDirection="row" gap={1}>
-                    <Button key={`pin:${p.id}`} label={`${isPinned ? 'Unpin' : 'Pin'} ${label}`} plain onPress={() => togglePin($, p.at)}>
-                      <Text dimColor={!isPinned}>{isPinned ? '📌' : '○'}</Text>
-                    </Button>
+                    {(isPinned || hasCircles) && (
+                      <Button key={`pin:${p.id}`} label={`${isPinned ? 'Unpin' : 'Pin'} ${label}`} plain onPress={() => toggle($, String(p.at))}>
+                        <Text dimColor={!isPinned}>{isPinned ? '📌' : '○'}</Text>
+                      </Button>
+                    )}
                     <Button key={`jump:${p.id}`} label={label} plain onPress={() => jump($, p, e.surface)}>
                       <Box flexDirection="row" gap={1}>
                         <Text dimColor tabular>

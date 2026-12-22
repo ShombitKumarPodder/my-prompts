@@ -23,8 +23,8 @@ claude plugin install my-prompts --marketplace ShombitKumarPodder/my-prompts
 The panel opens with each chat. If you close it, type `/prompts` to bring it back.
 
 - **Search:** type in the box at the top.
-- **Pin a prompt:** click the ○ beside it. It turns into 📌 and the prompt turns bold. Click again to unpin.
-- **Pin from a reply:** right-click one of Claude's replies and choose **Pin in My prompts**. The prompt it answers gets the pin. (Desktop app only.)
+- **Pin a prompt:** right-click one of Claude's replies and choose **Pin in My prompts**. The prompt it answers gets a 📌 and turns bold. Click the 📌 to unpin. (The right-click choice is in the desktop app only.)
+- **Pin from the list:** click **Show ○ for pinning** to get a ○ beside every prompt, and click one to pin. **Hide ○** takes them away and keeps your pins.
 - **Jump to a prompt on Linux:** click it. The first time, your desktop asks whether to allow remote interaction: allow it, and let it remember. Stay in the Claude window until the chat has moved.
 - **Jump on Mac or Windows:** click it, which copies its first words. Then press **Cmd+F** or **Ctrl+F** and paste.
 

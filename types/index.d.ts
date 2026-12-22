@@ -4,8 +4,8 @@ export type View = {
   filter: string
   /** The prompt last clicked. */
   openId: string
-  /** The times of the pinned prompts. */
-  pins: number[]
+  /** What is saved: the time of each pinned prompt, and `circles` while the ○ are shown. */
+  saved: string[]
 }
 
 declare module 'claude-code' {
