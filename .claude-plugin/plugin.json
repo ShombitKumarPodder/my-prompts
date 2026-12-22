@@ -1,0 +1,7 @@
+{
+  "name": "my-prompts",
+  "version": "0.2.0",
+  "description": "Marks every prompt you send as a chapter, so your prompts show up in the Claude desktop app's chapter list",
+  "author": { "name": "ShombitKumarPodder" },
+  "license": "MIT"
+}
