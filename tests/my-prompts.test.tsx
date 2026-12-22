@@ -127,3 +127,40 @@ test('a pin is kept by the prompt\'s time, and the list follows the log on its o
   expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /📌/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('a pin set on a reply goes to the prompt it answers', async ($, on) => {
+  const reply = (uuid: string, id: string) =>
+    JSON.stringify({ type: 'assistant', uuid, timestamp: '2026-12-22T10:30:00.000Z', message: { id, content: [{ type: 'text', text: 'hi' }] } }) + '\n'
+  engine(on, { text: ask('a', '01', 'question A') + reply('r1', 'msg_1x') + ask('b', '02', 'question B') + reply('r2', 'msg_2x') })
+  const said: string[] = []
+  on('ui.toast', (_: any, e: any) => {
+    said.push(e.text)
+    return { value: undefined } as any
+  })
+  await run($)
+  const pane = await $.ui.mount(PANE)
+  const menu = (requestId: string, component = 'AssistantMessage') =>
+    $.ui.mount({ plugin: 'my-prompts', component: 'ContextMenu', surface: 'desktop', props: { row: { component, requestId } } } as any)
+
+  const onReply = await menu('msg_1x-0') // Named by its message.
+  await onReply.press({ key: 'pin' })
+  expect(await pane.find({ type: 'Button', key: 'pin:a', text: /📌/ })).toBeTruthy()
+  expect(await pane.find({ type: 'Button', key: 'pin:b', text: /○/ })).toBeTruthy()
+  expect(await onReply.find({ type: 'Button', text: /^Unpin/ })).toBeTruthy()
+  await onReply.unmount()
+
+  const sameReply = await menu('r1') // Named by its line in the log.
+  await sameReply.press({ key: 'pin' })
+  expect(await pane.find({ type: 'Button', key: 'pin:a', text: /○/ })).toBeTruthy()
+  await sameReply.unmount()
+
+  const unknown = await menu('elsewhere')
+  await unknown.press({ key: 'pin' })
+  expect(said).toEqual(['Pinned: question A', 'Unpinned: question A', 'Could not tell which prompt that reply answers.'])
+  await unknown.unmount()
+
+  const onTool = await menu('toolu_1', 'ToolUse')
+  expect(await onTool.find({ type: 'Button' })).toBeFalsy()
+  await onTool.unmount()
+  await pane.unmount()
+})

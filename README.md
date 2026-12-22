@@ -24,6 +24,7 @@ The panel opens with each chat. If you close it, type `/prompts` to bring it bac
 
 - **Search:** type in the box at the top.
 - **Pin a prompt:** click the ○ beside it. It turns into 📌 and the prompt turns bold. Click again to unpin.
+- **Pin from a reply:** right-click one of Claude's replies and choose **Pin in My prompts**. The prompt it answers gets the pin. (Desktop app only.)
 - **Jump to a prompt on Linux:** click it. The first time, your desktop asks whether to allow remote interaction: allow it, and let it remember. Stay in the Claude window until the chat has moved.
 - **Jump on Mac or Windows:** click it, which copies its first words. Then press **Cmd+F** or **Ctrl+F** and paste.
 
@@ -40,7 +41,7 @@ The desktop app doesn't let plugins scroll the chat, but its own search does. So
 
 - The list checks for changes every 3 seconds.
 - Pins are saved on your computer, by the prompt's time and never its text. A fork keeps them. A pin set in one chat shows in its open forks within a few seconds, and so does unpinning.
-- These pins are separate from the app's own **Pin as chapter**.
+- These pins are separate from the app's own **Pin as chapter**, which the app doesn't tell plugins about.
 - Very short prompts such as "yes" can match in many places.
 - The app also has a built-in list that jumps: press **Ctrl+K**, type `outline` and open **Conversation outline**.
 - Nothing leaves your computer. The plugin only reads the current chat's log.

@@ -44,6 +44,17 @@ export function promptOf(line: string): Prompt | undefined {
   return { id: row.uuid, at, text }
 }
 
+/** The names a line of Claude's reply goes by: its own and its message's. */
+export function replyIdsOf(line: string): string[] {
+  if (!line.includes('"type":"assistant"')) return []
+  try {
+    const row = JSON.parse(line)
+    return row.type === 'assistant' && !row.isSidechain ? [row.uuid, row.message?.id].filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+
 /** Adds the new prompts, leaving out a second copy of one already there. */
 export function merge(list: readonly Prompt[], more: readonly Prompt[]): Prompt[] {
   const all = new Map([...list, ...more].map(p => [`${p.at} ${p.text}`, p]))

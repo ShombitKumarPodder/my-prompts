@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { View } from '../types'
-import { dayOf, merge, promptOf, searchWords, timeOf } from './prompts'
+import { dayOf, merge, promptOf, replyIdsOf, searchWords, timeOf } from './prompts'
 import type { Prompt } from './prompts'
 
 const PANE = 'my-prompts'
@@ -15,6 +15,9 @@ const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape
 let path = ''
 let offset = 0
 let prompts: Prompt[] = []
+/** Each reply's names, with the time of the prompt it answers. */
+let replies = new Map<string, number>()
+let lastAt = 0
 let running: Promise<void> | undefined
 let jumping = false
 
@@ -32,6 +35,8 @@ async function readNew($: EngineInterface): Promise<void> {
     path = transcriptPath
     offset = 0
     prompts = []
+    replies = new Map()
+    lastAt = 0
   }
   const found: Prompt[] = []
   while (offset < size) {
@@ -47,7 +52,10 @@ async function readNew($: EngineInterface): Promise<void> {
     const whole = text.slice(0, end)
     for (const line of whole.split('\n')) {
       const prompt = promptOf(line)
-      if (prompt) found.push(prompt)
+      if (prompt) {
+        found.push(prompt)
+        lastAt = prompt.at
+      } else if (lastAt) for (const id of replyIdsOf(line)) replies.set(id, lastAt)
     }
     offset += new TextEncoder().encode(whole).length
   }
@@ -100,6 +108,19 @@ async function togglePin($: EngineInterface, at: number): Promise<void> {
   await update($, view, v => ({ ...v, pins }))
 }
 
+/** The time of the prompt a reply's row in the chat answers. The row's id holds one of the reply's names. */
+const promptAtOf = (rowId: string) => [...replies].find(([id]) => rowId.includes(id))?.[1]
+
+async function pinFromReply($: EngineInterface, rowId: string): Promise<void> {
+  await refresh($)
+  const at = promptAtOf(rowId)
+  const prompt = prompts.find(p => p.at === at)
+  if (!prompt) return void $.ui.toast('Could not tell which prompt that reply answers.')
+  await togglePin($, prompt.at)
+  const { pins } = await read($, view)
+  $.ui.toast(`${pins.includes(prompt.at) ? 'Pinned' : 'Unpinned'}: ${searchWords(prompt.text)}`)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'prompts', description: 'Show the prompts you sent in this chat', immediate: true })
@@ -114,6 +135,19 @@ export const register: Register = on => {
     await $.ui.open({ id: PANE, title: TITLE })
     // Display only: Claude is never sent this line.
     return { text: `${prompts.length} prompts in the My prompts panel.`, isTextDisplayOnly: true }
+  })
+
+  on('ui.render', { component: 'ContextMenu' }, async ($, e, next) => {
+    const { row } = e.props
+    if (row?.component !== 'AssistantMessage') return next(e)
+    const { Button } = $.ui.resolve(e)
+    const at = promptAtOf(row.requestId)
+    const isPinned = at !== undefined && (await read($, view)).pins.includes(at)
+    return (
+      <Button key="pin" onPress={() => pinFromReply($, row.requestId)}>
+        {isPinned ? 'Unpin in My prompts' : 'Pin in My prompts'}
+      </Button>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
