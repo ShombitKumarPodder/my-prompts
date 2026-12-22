@@ -1,11 +1,13 @@
 {
   "name": "my-prompts",
-  "owner": { "name": "ShombitKumarPodder" },
+  "owner": {
+    "name": "ShombitKumarPodder"
+  },
   "plugins": [
     {
       "name": "my-prompts",
       "source": "./",
-      "description": "Marks every prompt you send as a chapter, so your prompts show up in the Claude desktop app's chapter list"
+      "description": "Lists every prompt you sent in this chat, with the time, in a side panel. Uses no tokens"
     }
   ]
 }

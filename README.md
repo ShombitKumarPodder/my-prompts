@@ -1,6 +1,6 @@
 # my-prompts
 
-A small Claude Code plugin for people who lose their own questions in long chats. It marks every prompt you send as a **chapter**, titled with the time and your first words (`14:06 tell me about India and AI`), so your prompts collect in the Claude desktop app's own chapter list.
+A small Claude Code plugin for people who lose their own questions in long chats. A side panel lists every prompt you sent in the chat, newest first, with the time. **It uses no tokens**: it reads the chat's log file on your own computer and adds nothing to your prompts.
 
 ## Install
 
@@ -18,20 +18,20 @@ A small Claude Code plugin for people who lose their own questions in long chats
 claude plugin install my-prompts --marketplace ShombitKumarPodder/my-prompts
 ```
 
-## Find your prompts
+## Use it
 
-Hover over the faint dashes at the left edge of the chat to open **Session chapters**.
+The panel opens with each chat. If you close it, type `/prompts` to bring it back.
 
-## Known problem
-
-The jump itself belongs to the app, not to this plugin. On the one computer it has been tried on (Linux), marking chapters works, but clicking a chapter was reported not to move the chat. If that happens to you, the app has another way: press **Ctrl+K**, type `outline`, open **Conversation outline** and pick a message.
+- **Search:** type in the box at the top.
+- **Jump to a prompt:** click it, which copies its first words. Then press **Ctrl+F** (**Cmd+F** on a Mac) and paste. The app's own search takes you there.
 
 ## Good to know
 
-- Each prompt you type costs a little extra usage, because Claude makes one small extra call to mark the chapter.
-- The plugin asks Claude to mark the chapter, so one can occasionally be missed.
-- Older prompts, slash commands and messages sent by other plugins are not marked.
-- Up to about 200 characters of each prompt are repeated in the chapter's title and summary, inside the same chat. The plugin sends nothing anywhere else.
+- One click can't do the whole jump, because the desktop app doesn't let plugins scroll the chat.
+- Very short prompts such as "yes" can match in many places.
+- The app also has a built-in list that jumps: press **Ctrl+K**, type `outline` and open **Conversation outline**.
+- Nothing leaves your computer. The plugin only reads the current chat's log.
+- Version 0.2 marked prompts as chapters instead. That made Claude do a little extra work for every prompt, so it was removed.
 
 ## Licence
 

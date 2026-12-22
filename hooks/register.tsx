@@ -1,0 +1,131 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { View } from '../types'
+import { dayOf, merge, promptOf, searchWords, timeOf } from './prompts'
+import type { Prompt } from './prompts'
+
+const PANE = 'my-prompts'
+const TITLE = 'My prompts'
+const CHUNK = 4 * 1024 * 1024
+const START: View = { rev: 0, filter: '', openId: '' }
+
+const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape: 'view-3' })
+
+let path = ''
+let offset = 0
+let prompts: Prompt[] = []
+let running: Promise<void> | undefined
+
+/** Reads what the chat's log gained since the last time. */
+async function readNew($: EngineInterface): Promise<void> {
+  const { transcriptPath } = await $.session.info()
+  if (!transcriptPath) return
+  // A new chat has no log until its first prompt.
+  const size = (await $.fs.stat(transcriptPath).catch(() => undefined))?.size ?? 0
+  if (transcriptPath !== path || size < offset) {
+    path = transcriptPath
+    offset = 0
+    prompts = []
+  }
+  const found: Prompt[] = []
+  while (offset < size) {
+    const length = Math.min(CHUNK, size - offset)
+    const text = await $.fs.read(path, { offset, length })
+    const end = text.lastIndexOf('\n') + 1
+    if (end === 0) {
+      // A line still being written waits; one longer than a chunk is passed.
+      if (length < CHUNK) break
+      offset += length
+      continue
+    }
+    const whole = text.slice(0, end)
+    for (const line of whole.split('\n')) {
+      const prompt = promptOf(line)
+      if (prompt) found.push(prompt)
+    }
+    offset += new TextEncoder().encode(whole).length
+  }
+  prompts = merge(prompts, found)
+  await update($, view, v => ({ ...v, rev: v.rev + 1 }))
+}
+
+function refresh($: EngineInterface): Promise<void> {
+  running ??= readNew($).finally(() => {
+    running = undefined
+  })
+  return running
+}
+
+// The app lets no plugin scroll the chat, but its own search does.
+async function copy($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
+  const done = await $.ui.copy({ text: searchWords(prompt.text), surface })
+  $.ui.toast(done.isCopied ? 'Copied. Press Ctrl+F, then Ctrl+V to jump to it.' : 'Could not copy that prompt.')
+  await update($, view, v => ({ ...v, openId: prompt.id }))
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'prompts', description: 'Show the prompts you sent in this chat', immediate: true })
+    void $.ui.open({ id: PANE, title: TITLE })
+    void refresh($)
+    return next(e)
+  })
+
+  on('command.run', { command: 'prompts' }, async $ => {
+    await refresh($)
+    await $.ui.open({ id: PANE, title: TITLE })
+    // Display only: Claude is never sent this line.
+    return { text: `${prompts.length} prompts in the My prompts panel.`, isTextDisplayOnly: true }
+  })
+
+  // A prompt is in the log soon after it is sent, and surely by the reply's end.
+  on('turn.start', ($, e, next) => {
+    void refresh($)
+    return next(e)
+  })
+  on('turn.complete', ($, e, next) => {
+    void refresh($)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
+    const v = await read($, view)
+    const want = v.filter.trim().toLowerCase()
+    const shown = prompts.filter(p => p.text.toLowerCase().includes(want)).reverse()
+    const days = [...new Set(shown.map(p => dayOf(p.at)))]
+    const setFilter = (filter: string) => void update($, view, o => ({ ...o, filter }))
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Input key="filter" placeholder="Search your prompts" value={v.filter} onInput={setFilter} onSubmit={setFilter} />
+        <Text dimColor size="footnote">
+          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. To jump: click one, then
+          Ctrl+F, Ctrl+V.
+        </Text>
+        {days.map(day => (
+          <Box flexDirection="column">
+            <Text weight="semibold">{day}</Text>
+            {shown
+              .filter(p => dayOf(p.at) === day)
+              .map(p => {
+                const words = p.text.replace(/\s+/g, ' ')
+                const line = words.length > 90 ? `${words.slice(0, 89)}…` : words
+                return (
+                  <Button key={`copy:${p.id}`} label={`${timeOf(p.at)} ${line}`} plain onPress={() => copy($, p, e.surface)}>
+                    <Box flexDirection="row" gap={1}>
+                      <Text dimColor tabular>
+                        {timeOf(p.at)}
+                      </Text>
+                      <Text weight={p.id === v.openId ? 'semibold' : 'regular'}>{line}</Text>
+                    </Box>
+                  </Button>
+                )
+              })}
+          </Box>
+        ))}
+      </Box>
+    )
+  })
+}
