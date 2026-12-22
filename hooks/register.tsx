@@ -16,6 +16,7 @@ let path = ''
 let offset = 0
 let prompts: Prompt[] = []
 let running: Promise<void> | undefined
+let jumping = false
 
 /** Reads what the chat's log gained since the last time. */
 async function readNew($: EngineInterface): Promise<void> {
@@ -57,11 +58,31 @@ function refresh($: EngineInterface): Promise<void> {
   return running
 }
 
+/** Presses the search keys for the person. False where the desktop can't or won't. */
+async function pressKeys($: EngineInterface): Promise<boolean> {
+  if (!(await $.env.get('XDG_SESSION_TYPE'))) return false // Not a Linux desktop.
+  try {
+    const env = await $.process.hookEnv() // Names the folder the permission is kept in.
+    const ran = await $.process.run(['python3', `${$.plugin.root}/hooks/find.py`], { env, timeoutMs: 120_000 })
+    return ran.exitCode === 0
+  } catch {
+    return false
+  }
+}
+
 // The app lets no plugin scroll the chat, but its own search does.
-async function copy($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
-  const done = await $.ui.copy({ text: searchWords(prompt.text), surface })
-  $.ui.toast(done.isCopied ? 'Copied. Press Ctrl+F, then Ctrl+V to jump to it.' : 'Could not copy that prompt.')
+async function jump($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
+  if (jumping) return // A double click is one jump.
   await update($, view, v => ({ ...v, openId: prompt.id }))
+  const { isCopied } = await $.ui.copy({ text: searchWords(prompt.text), surface })
+  if (!isCopied) return void $.ui.toast('Could not copy that prompt.')
+  jumping = true
+  // A press gets 10 seconds; the person may take longer to answer the desktop's question.
+  $.clock.after(0, async () => {
+    const isPressed = await pressKeys($)
+    jumping = false
+    if (!isPressed) $.ui.toast('Copied. Press Ctrl+F, then Ctrl+V to jump to it.')
+  })
 }
 
 export const register: Register = on => {
@@ -101,8 +122,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         <Input key="filter" placeholder="Search your prompts" value={v.filter} onInput={setFilter} onSubmit={setFilter} />
         <Text dimColor size="footnote">
-          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. To jump: click one, then
-          Ctrl+F, Ctrl+V.
+          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. Click one to jump to it.
         </Text>
         {days.map(day => (
           <Box flexDirection="column">
@@ -113,7 +133,7 @@ export const register: Register = on => {
                 const words = p.text.replace(/\s+/g, ' ')
                 const line = words.length > 90 ? `${words.slice(0, 89)}…` : words
                 return (
-                  <Button key={`copy:${p.id}`} label={`${timeOf(p.at)} ${line}`} plain onPress={() => copy($, p, e.surface)}>
+                  <Button key={`jump:${p.id}`} label={`${timeOf(p.at)} ${line}`} plain onPress={() => jump($, p, e.surface)}>
                     <Box flexDirection="row" gap={1}>
                       <Text dimColor tabular>
                         {timeOf(p.at)}

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const line = (o: object) => JSON.stringify({ type: 'user', ...o }) + '\n'
 const ask = (uuid: string, minute: string, content: string, more = {}) =>
@@ -66,17 +66,39 @@ test('lists only what the person sent, and picks up a new one', async ($, on) =>
   await ui.unmount()
 })
 
-test('a click copies whole words from the first line', async ($, on) => {
-  engine(on, { text: LOG })
-  const copied: string[] = []
-  on('ui.copy', (_: any, e: any) => {
-    copied.push(e.text)
-    return { value: { isCopied: true } } as any
+for (const [name, exitCode, toasts] of [
+  ['a click copies the first words and presses the keys', 0, 0],
+  ['a click says which keys to press when the desktop refuses', 1, 1],
+] as const) {
+  test(name, async ($, on) => {
+    engine(on, { text: LOG })
+    const clock = mock.clock(on)
+    const copied: string[] = []
+    const ran: string[][] = []
+    const said: string[] = []
+    on('ui.copy', (_: any, e: any) => {
+      copied.push(e.text)
+      return { value: { isCopied: true } } as any
+    })
+    on('ui.toast', (_: any, e: any) => {
+      said.push(e.text)
+      return { value: undefined } as any
+    })
+    on('env.get', () => ({ value: 'wayland' }) as any)
+    on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data' } }) as any)
+    on('process.run', (_: any, e: any) => {
+      ran.push([...e.argv, e.init?.env?.CLAUDE_PLUGIN_DATA ?? e.env?.CLAUDE_PLUGIN_DATA])
+      return { value: { exitCode, stdout: '', stderr: '' } } as any
+    })
+    await run($)
+    const ui = await $.ui.mount(PANE)
+    await ui.press({ key: 'jump:u2b' })
+    expect(copied).toEqual(['please tell me about India and how open models could change'])
+    await clock.advance(1)
+    expect(ran.length).toBe(1)
+    expect(ran[0]![1]).toMatch(/hooks\/find\.py$/)
+    expect(ran[0]![2]).toBe('/data')
+    expect(said.length).toBe(toasts)
+    await ui.unmount()
   })
-  on('ui.toast', () => ({ value: undefined }) as any)
-  await run($)
-  const ui = await $.ui.mount(PANE)
-  await ui.press({ key: 'copy:u2b' })
-  expect(copied).toEqual(['please tell me about India and how open models could change'])
-  await ui.unmount()
-})
+}

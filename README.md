@@ -1,6 +1,6 @@
 # my-prompts
 
-A small Claude Code plugin for people who lose their own questions in long chats. A side panel lists every prompt you sent in the chat, newest first, with the time. **It uses no tokens**: it reads the chat's log file on your own computer and adds nothing to your prompts.
+A small Claude Code plugin for people who lose their own questions in long chats. A side panel lists every prompt you sent in the chat, newest first, with the time. On Linux, click one and the chat jumps to it. **It uses no tokens**: it reads the chat's log file on your own computer and adds nothing to your prompts.
 
 ## Install
 
@@ -23,11 +23,20 @@ claude plugin install my-prompts --marketplace ShombitKumarPodder/my-prompts
 The panel opens with each chat. If you close it, type `/prompts` to bring it back.
 
 - **Search:** type in the box at the top.
-- **Jump to a prompt:** click it, which copies its first words. Then press **Ctrl+F** (**Cmd+F** on a Mac) and paste. The app's own search takes you there.
+- **Jump to a prompt on Linux:** click it. The first time, your desktop asks whether to allow remote interaction: allow it, and let it remember. Stay in the Claude window until the chat has moved.
+- **Jump on Mac or Windows:** click it, which copies its first words. Then press **Cmd+F** or **Ctrl+F** and paste.
+
+## What the Linux permission is for
+
+The desktop app doesn't let plugins scroll the chat, but its own search does. So a small helper, [`hooks/find.py`](hooks/find.py), presses **Ctrl+F** and **Ctrl+V** for you. Those are the only keys it presses, and it never presses Enter.
+
+- The keys go to whichever window is in front.
+- Your desktop's permission is saved in the plugin's data folder, in a file only your user account can read. Any program running as you could use that file to press keys too.
+- If you say no, a click copies the words and tells you which keys to press.
+- It needs `python3` with PyGObject and a desktop that offers the Remote Desktop portal. It was tested on Zorin OS 18 (GNOME 46, Wayland).
 
 ## Good to know
 
-- One click can't do the whole jump, because the desktop app doesn't let plugins scroll the chat.
 - Very short prompts such as "yes" can match in many places.
 - The app also has a built-in list that jumps: press **Ctrl+K**, type `outline` and open **Conversation outline**.
 - Nothing leaves your computer. The plugin only reads the current chat's log.
