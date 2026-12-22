@@ -8,9 +8,9 @@ import type { Prompt } from './prompts'
 const PANE = 'my-prompts'
 const TITLE = 'My prompts'
 const CHUNK = 4 * 1024 * 1024
-const START: View = { rev: 0, filter: '', openId: '' }
+const START: View = { rev: 0, filter: '', openId: '', pins: [] }
 
-const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape: 'view-3' })
+const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape: 'view-4' })
 
 let path = ''
 let offset = 0
@@ -18,13 +18,17 @@ let prompts: Prompt[] = []
 let running: Promise<void> | undefined
 let jumping = false
 
+/** Every pin, from any chat. A fork keeps its prompts' times, so it keeps their pins. */
+const readPins = async ($: EngineInterface) => (await $.store.keys()).map(Number)
+
 /** Reads what the chat's log gained since the last time. */
 async function readNew($: EngineInterface): Promise<void> {
   const { transcriptPath } = await $.session.info()
   if (!transcriptPath) return
   // A new chat has no log until its first prompt.
   const size = (await $.fs.stat(transcriptPath).catch(() => undefined))?.size ?? 0
-  if (transcriptPath !== path || size < offset) {
+  const isNew = transcriptPath !== path || size < offset
+  if (isNew) {
     path = transcriptPath
     offset = 0
     prompts = []
@@ -48,7 +52,10 @@ async function readNew($: EngineInterface): Promise<void> {
     offset += new TextEncoder().encode(whole).length
   }
   prompts = merge(prompts, found)
-  await update($, view, v => ({ ...v, rev: v.rev + 1 }))
+  const pins = await readPins($)
+  // Redraw only for a change: this runs every few seconds.
+  if (!isNew && found.length === 0 && String(pins) === String((await read($, view)).pins)) return
+  await update($, view, v => ({ ...v, pins, rev: v.rev + 1 }))
 }
 
 function refresh($: EngineInterface): Promise<void> {
@@ -85,11 +92,20 @@ async function jump($: EngineInterface, prompt: Prompt, surface: any): Promise<v
   })
 }
 
+async function togglePin($: EngineInterface, at: number): Promise<void> {
+  const key = String(at)
+  if ((await $.store.get(key)) === undefined) await $.store.set(key, true)
+  else await $.store.delete(key)
+  const pins = await readPins($)
+  await update($, view, v => ({ ...v, pins }))
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'prompts', description: 'Show the prompts you sent in this chat', immediate: true })
     void $.ui.open({ id: PANE, title: TITLE })
     void refresh($)
+    $.clock.every(3000, () => refresh($))
     return next(e)
   })
 
@@ -98,16 +114,6 @@ export const register: Register = on => {
     await $.ui.open({ id: PANE, title: TITLE })
     // Display only: Claude is never sent this line.
     return { text: `${prompts.length} prompts in the My prompts panel.`, isTextDisplayOnly: true }
-  })
-
-  // A prompt is in the log soon after it is sent, and surely by the reply's end.
-  on('turn.start', ($, e, next) => {
-    void refresh($)
-    return next(e)
-  })
-  on('turn.complete', ($, e, next) => {
-    void refresh($)
-    return next(e)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -122,7 +128,7 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         <Input key="filter" placeholder="Search your prompts" value={v.filter} onInput={setFilter} onSubmit={setFilter} />
         <Text dimColor size="footnote">
-          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. Click one to jump to it.
+          {want ? `${shown.length} of ${prompts.length} prompts` : `${prompts.length} prompts, newest first`}. Click one to jump to it, or ○ to pin it.
         </Text>
         {days.map(day => (
           <Box flexDirection="column">
@@ -132,15 +138,22 @@ export const register: Register = on => {
               .map(p => {
                 const words = p.text.replace(/\s+/g, ' ')
                 const line = words.length > 90 ? `${words.slice(0, 89)}…` : words
+                const label = `${timeOf(p.at)} ${line}`
+                const isPinned = v.pins.includes(p.at)
                 return (
-                  <Button key={`jump:${p.id}`} label={`${timeOf(p.at)} ${line}`} plain onPress={() => jump($, p, e.surface)}>
-                    <Box flexDirection="row" gap={1}>
-                      <Text dimColor tabular>
-                        {timeOf(p.at)}
-                      </Text>
-                      <Text weight={p.id === v.openId ? 'semibold' : 'regular'}>{line}</Text>
-                    </Box>
-                  </Button>
+                  <Box flexDirection="row" gap={1}>
+                    <Button key={`pin:${p.id}`} label={`${isPinned ? 'Unpin' : 'Pin'} ${label}`} plain onPress={() => togglePin($, p.at)}>
+                      <Text dimColor={!isPinned}>{isPinned ? '📌' : '○'}</Text>
+                    </Button>
+                    <Button key={`jump:${p.id}`} label={label} plain onPress={() => jump($, p, e.surface)}>
+                      <Box flexDirection="row" gap={1}>
+                        <Text dimColor tabular>
+                          {timeOf(p.at)}
+                        </Text>
+                        <Text weight={isPinned ? 'bold' : p.id === v.openId ? 'semibold' : 'regular'}>{line}</Text>
+                      </Box>
+                    </Button>
+                  </Box>
                 )
               })}
           </Box>

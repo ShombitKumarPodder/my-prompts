@@ -4,6 +4,8 @@ export type View = {
   filter: string
   /** The prompt last clicked. */
   openId: string
+  /** The times of the pinned prompts. */
+  pins: number[]
 }
 
 declare module 'claude-code' {

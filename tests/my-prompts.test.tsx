@@ -23,7 +23,8 @@ const PANE = {
   props: { title: 'My prompts', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
 } as const
 
-function engine(on: any, log: { text: string }) {
+function engine(on: any, log: { text: string }, pins = {}) {
+  mock.store(on, pins)
   const bytes = () => new TextEncoder().encode(log.text)
   on('command.register', () => ({ value: { command: 'prompts' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -102,3 +103,27 @@ for (const [name, exitCode, toasts] of [
     await ui.unmount()
   })
 }
+
+test('a pin is kept by the prompt\'s time, and the list follows the log on its own', async ($, on) => {
+  const log = { text: LOG }
+  const other = Date.parse('2026-12-22T10:05:00.000Z')
+  engine(on, log, { [other]: true }) // Pinned earlier, in the chat this one was forked from.
+  const clock = mock.clock(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Button', key: 'pin:u2b', text: /📌/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /○/ })).toBeTruthy()
+
+  await ui.press({ key: 'pin:u1' })
+  await ui.press({ key: 'pin:u2b' })
+  expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /📌/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'pin:u2b', text: /○/ })).toBeTruthy()
+
+  log.text += ask('u9', '20', 'sent later')
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Button', text: /sent later/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'pin:u1', text: /📌/ })).toBeTruthy()
+  await ui.unmount()
+})
