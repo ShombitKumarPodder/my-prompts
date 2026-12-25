@@ -2,12 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { View } from '../types'
-import { dayOf, merge, promptOf, replyIdsOf, searchWords, timeOf } from './prompts'
+import { dayOf, merge, promptOf, replyOf, searchWords, timeOf } from './prompts'
 import type { Prompt } from './prompts'
 
 const PANE = 'my-prompts'
 const TITLE = 'My prompts'
 const CHUNK = 4 * 1024 * 1024
+/** What find-mac.js exits with where macOS doesn't allow it to press keys. */
+const NOT_ALLOWED = 3
 const START: View = { rev: 0, filter: '', openId: '', saved: [] }
 
 const view = atom({ plugin: 'my-prompts', key: 'view' } as const, START, { shape: 'view-5' })
@@ -17,6 +19,8 @@ let offset = 0
 let prompts: Prompt[] = []
 /** Each reply's names, with the time of the prompt it answers. */
 let replies = new Map<string, number>()
+/** What Claude wrote, to tell whether a prompt's words are only in that prompt. */
+let replyTexts: string[] = []
 let lastAt = 0
 let running: Promise<void> | undefined
 let jumping = false
@@ -33,6 +37,7 @@ async function readNew($: EngineInterface): Promise<void> {
     offset = 0
     prompts = []
     replies = new Map()
+    replyTexts = []
     lastAt = 0
   }
   const found: Prompt[] = []
@@ -52,7 +57,12 @@ async function readNew($: EngineInterface): Promise<void> {
       if (prompt) {
         found.push(prompt)
         lastAt = prompt.at
-      } else if (lastAt) for (const id of replyIdsOf(line)) replies.set(id, lastAt)
+        continue
+      }
+      const reply = replyOf(line)
+      if (!reply) continue
+      if (reply.text) replyTexts.push(reply.text.toLowerCase())
+      if (lastAt) for (const id of reply.ids) replies.set(id, lastAt)
     }
     offset += new TextEncoder().encode(whole).length
   }
@@ -71,30 +81,59 @@ function refresh($: EngineInterface): Promise<void> {
   return running
 }
 
-/** Presses the search keys for the person. False where the desktop can't or won't. */
-async function pressKeys($: EngineInterface): Promise<boolean> {
-  if (!(await $.env.get('XDG_SESSION_TYPE'))) return false // Not a Linux desktop.
+/** Presses the search keys for the person. 0 once they were sent, NOT_ALLOWED where macOS refused, else anything. */
+async function pressKeys($: EngineInterface, platform: string | undefined, hasMacJump: boolean): Promise<number | undefined> {
   try {
+    if (platform === 'macos' && hasMacJump) {
+      const ran = await $.process.run(['/usr/bin/osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/find-mac.js`], { timeoutMs: 10_000 })
+      return ran.exitCode
+    }
+    if (platform !== 'linux' || !(await $.env.get('XDG_SESSION_TYPE'))) return // No desktop to ask.
     const env = await $.process.hookEnv() // Names the folder the permission is kept in.
     const ran = await $.process.run(['python3', `${$.plugin.root}/hooks/find.py`], { env, timeoutMs: 120_000 })
-    return ran.exitCode === 0
+    return ran.exitCode === 0 ? 0 : 1
   } catch {
-    return false
+    return
   }
 }
 
-// The app lets no plugin scroll the chat, but its own search does.
-async function jump($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
-  if (jumping) return // A double click is one jump.
+function isRepeated(words: string): boolean {
+  const want = words.toLowerCase()
+  return [...prompts.map(p => p.text.toLowerCase()), ...replyTexts].filter(text => text.includes(want)).length > 1
+}
+
+async function scrollTo($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
+  // First of all, and never on the clock: the chat moves only while the person's own click is answered.
+  const { deny } = await $.ui.scroll({ to: { requestId: prompt.id }, block: 'start' }).catch(() => ({ deny: 'failed' }))
   await update($, view, v => ({ ...v, openId: prompt.id }))
-  const { isCopied } = await $.ui.copy({ text: searchWords(prompt.text), surface })
+  if (!deny) return
+  const isCopied = !prompt.hasNoText && (await $.ui.copy({ text: searchWords(prompt.text), surface })).isCopied
+  $.ui.toast(`Could not scroll to that prompt${isCopied ? ', so its first words are copied' : ''}. Scrolling may need fullscreen mode.`)
+}
+
+async function jump($: EngineInterface, prompt: Prompt, surface: any, hasMacJump: boolean): Promise<void> {
+  if (surface === 'terminal' || surface === 'vscode') return scrollTo($, prompt, surface)
+  // The desktop app lets no plugin scroll the chat, but its own search does.
+  const isDesktop = surface === 'desktop'
+  if (isDesktop && jumping) return // A double click is one jump.
+  await update($, view, v => ({ ...v, openId: prompt.id }))
+  if (prompt.hasNoText) return void $.ui.toast('This prompt has no text to search for.')
+  const words = searchWords(prompt.text)
+  const { isCopied } = await $.ui.copy({ text: words, surface })
   if (!isCopied) return void $.ui.toast('Could not copy that prompt.')
+  // The keys go to this computer, where a click on a phone has nothing to search.
+  if (!isDesktop) return void $.ui.toast('Copied the first words of that prompt.')
+  const { platform } = await $.session.info()
   jumping = true
   // A press gets 10 seconds; the person may take longer to answer the desktop's question.
   $.clock.after(0, async () => {
-    const isPressed = await pressKeys($)
+    const code = await pressKeys($, platform, hasMacJump)
     jumping = false
-    if (!isPressed) $.ui.toast('Copied. Press Ctrl+F, then Ctrl+V to jump to it.')
+    const warning = isRepeated(words) ? 'Those words are in this chat more than once, so the search may stop at another message.' : ''
+    if (code === 0) return void (warning && $.ui.toast(warning))
+    const key = platform === 'macos' ? 'Cmd' : 'Ctrl'
+    const hint = code === NOT_ALLOWED ? ' To make this one click, allow Claude under Accessibility.' : ''
+    $.ui.toast(`Copied. Press ${key}+F, then ${key}+V to jump to it.${hint}${warning && ` ${warning}`}`)
   })
 }
 
@@ -119,7 +158,7 @@ async function pinFromReply($: EngineInterface, rowId: string): Promise<void> {
   $.ui.toast(`${saved.includes(String(prompt.at)) ? 'Pinned' : 'Unpinned'}: ${searchWords(prompt.text)}`)
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'prompts', description: 'Show the prompts you sent in this chat', immediate: true })
     void $.ui.open({ id: PANE, title: TITLE })
@@ -185,7 +224,7 @@ export const register: Register = on => {
                         <Text dimColor={!isPinned}>{isPinned ? '📌' : '○'}</Text>
                       </Button>
                     )}
-                    <Button key={`jump:${p.id}`} label={label} plain onPress={() => jump($, p, e.surface)}>
+                    <Button key={`jump:${p.id}`} label={label} plain onPress={() => jump($, p, e.surface, options.macJump === true)}>
                       <Box flexDirection="row" gap={1}>
                         <Text dimColor tabular>
                           {timeOf(p.at)}

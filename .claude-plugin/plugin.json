@@ -1,8 +1,16 @@
 {
   "name": "my-prompts",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Lists every prompt you sent in this chat, with the time, in a side panel. Uses no tokens",
   "types": "./types/index.d.ts",
+  "userConfig": {
+    "macJump": {
+      "type": "boolean",
+      "title": "One-click jump on Mac (experimental)",
+      "description": "Presses the search keys for you in the desktop app. You must also allow Claude under Accessibility.",
+      "default": false
+    }
+  },
   "author": {
     "name": "ShombitKumarPodder"
   },
