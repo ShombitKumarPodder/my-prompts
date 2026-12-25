@@ -83,18 +83,34 @@ async function pressKeys($: EngineInterface): Promise<boolean> {
   }
 }
 
-// The app lets no plugin scroll the chat, but its own search does.
-async function jump($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
-  if (jumping) return // A double click is one jump.
+async function scrollTo($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
+  // First of all, and never on the clock: the chat moves only while the person's own click is answered.
+  const { deny } = await $.ui.scroll({ to: { requestId: prompt.id }, block: 'start' }).catch(() => ({ deny: 'failed' }))
   await update($, view, v => ({ ...v, openId: prompt.id }))
+  if (!deny) return
+  const isCopied = !prompt.hasNoText && (await $.ui.copy({ text: searchWords(prompt.text), surface })).isCopied
+  $.ui.toast(`Could not scroll to that prompt${isCopied ? ', so its first words are copied' : ''}. Scrolling may need fullscreen mode.`)
+}
+
+async function jump($: EngineInterface, prompt: Prompt, surface: any): Promise<void> {
+  if (surface === 'terminal' || surface === 'vscode') return scrollTo($, prompt, surface)
+  // The desktop app lets no plugin scroll the chat, but its own search does.
+  const isDesktop = surface === 'desktop'
+  if (isDesktop && jumping) return // A double click is one jump.
+  await update($, view, v => ({ ...v, openId: prompt.id }))
+  if (prompt.hasNoText) return void $.ui.toast('This prompt has no text to search for.')
   const { isCopied } = await $.ui.copy({ text: searchWords(prompt.text), surface })
   if (!isCopied) return void $.ui.toast('Could not copy that prompt.')
+  // The keys go to this computer, where a click on a phone has nothing to search.
+  if (!isDesktop) return void $.ui.toast('Copied the first words of that prompt.')
   jumping = true
   // A press gets 10 seconds; the person may take longer to answer the desktop's question.
   $.clock.after(0, async () => {
     const isPressed = await pressKeys($)
     jumping = false
-    if (!isPressed) $.ui.toast('Copied. Press Ctrl+F, then Ctrl+V to jump to it.')
+    if (isPressed) return
+    const key = (await $.session.info()).platform === 'macos' ? 'Cmd' : 'Ctrl'
+    $.ui.toast(`Copied. Press ${key}+F, then ${key}+V to jump to it.`)
   })
 }
 

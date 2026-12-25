@@ -3,6 +3,9 @@
   "owner": {
     "name": "ShombitKumarPodder"
   },
+  "metadata": {
+    "description": "my-prompts: a side panel that lists every prompt you sent in a Claude Code chat, so you can find your own questions again"
+  },
   "plugins": [
     {
       "name": "my-prompts",
