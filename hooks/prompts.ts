@@ -58,14 +58,16 @@ export function promptOf(line: string): Prompt | undefined {
   return { id, at, text }
 }
 
-/** The names a line of Claude's reply goes by: its own and its message's. */
-export function replyIdsOf(line: string): string[] {
-  if (!line.includes('"type":"assistant"')) return []
+/** A line of Claude's reply: the names it goes by, its own and its message's, and its words. */
+export function replyOf(line: string): { ids: string[]; text: string } | undefined {
+  if (!line.includes('"type":"assistant"')) return
   try {
     const row = JSON.parse(line)
-    return row.type === 'assistant' && !row.isSidechain ? [row.uuid, row.message?.id].filter(Boolean) : []
+    if (row.type !== 'assistant' || row.isSidechain) return
+    const text = [row.message?.content ?? []].flat().map((b: any) => b?.text ?? '').join('\n')
+    return { ids: [row.uuid, row.message?.id].filter(Boolean), text }
   } catch {
-    return []
+    return
   }
 }
 
@@ -82,8 +84,12 @@ export function timeOf(at: number): string {
   return [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, '0')).join(':')
 }
 
+const longest = (pieces: string[]) => pieces.map(p => p.trim()).sort((a, b) => b.length - a.length)[0]!
+
 /** The words to paste in the app's search: a piece of one line, whole words. */
 export function searchWords(text: string): string {
-  const line = text.split('\n')[0]!.trim()
+  // A mentioned file, @"/its/path", isn't in the chat as typed: take the words around it, or else its name.
+  const typed = text.split('\n').map(l => longest(l.split(/@"[^"]*"/))).find(Boolean)
+  const line = typed ?? /@"(?:[^"]*[/\\])?([^"/\\]+)"/.exec(text)?.[1] ?? ''
   return line.length > 60 ? line.slice(0, 60).replace(/\s+\S*$/, '') : line
 }

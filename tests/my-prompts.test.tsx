@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { searchWords } from '../hooks/prompts'
 import { register } from '../hooks/register'
 
 const line = (o: object) => JSON.stringify({ type: 'user', ...o }) + '\n'
@@ -50,6 +51,8 @@ function engine(on: any, log: { text: string }, pins = {}, platform = 'linux') {
     value: new TextDecoder().decode(bytes().slice(e.offset ?? 0, (e.offset ?? 0) + (e.length ?? 1e9))),
   }))
 }
+/** The exit code of a helper that never gets to run. */
+const FAILS = -1
 /** What a click copies, runs and says. `desktop` is what Linux calls the person's, and other systems leave unset. */
 function watch(on: any, exitCode = 0, desktop: string | undefined = 'wayland') {
   const clock = mock.clock(on)
@@ -68,6 +71,7 @@ function watch(on: any, exitCode = 0, desktop: string | undefined = 'wayland') {
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data' } }) as any)
   on('process.run', (_: any, e: any) => {
     ran.push([...e.argv, e.init?.env?.CLAUDE_PLUGIN_DATA ?? e.env?.CLAUDE_PLUGIN_DATA])
+    if (exitCode === FAILS) throw new Error('timed out')
     return { value: { exitCode, stdout: '', stderr: '' } } as any
   })
   return { clock, copied, ran, said }
@@ -155,6 +159,99 @@ for (const [platform, desktop, runs, key] of [
   })
 }
 
+test('the words to search for leave out the path of a mentioned file', () => {
+  expect(searchWords('@"/Users/me/My files/plan.md"\nhttps://example.com/x')).toBe('https://example.com/x')
+  expect(searchWords('@"/Users/me/plan.md" follow part A')).toBe('follow part A')
+  expect(searchWords('see @"/Users/me/plan.md" and then fix the tests')).toBe('and then fix the tests')
+  expect(searchWords('@"/Users/me/plan.md" @"/Users/me/b.md"')).toBe('plan.md')
+  expect(searchWords('mail me@example.com about "this"\nnow')).toBe('mail me@example.com about "this"')
+  expect(searchWords(LONG)).toBe(FIRST_WORDS)
+})
+
+const COPIED = 'Copied. Press Cmd+F, then Cmd+V to jump to it.'
+for (const [name, exitCode, said] of [
+  ['a click presses the keys', 0, []],
+  ['a click that presses nothing says which keys to press', 1, [COPIED]],
+  ['a click that macOS refuses says what to allow', 3, [`${COPIED} To make this one click, allow Claude under Accessibility.`]],
+] as const) {
+  test(`on a Mac with the switch on, ${name}`, { options: { macJump: true } }, async ($, on) => {
+    engine(on, { text: LOG }, {}, 'macos')
+    const seen = watch(on, exitCode, '')
+    await run($)
+    const ui = await $.ui.mount(PANE)
+    await ui.press({ key: 'jump:u2b' })
+    await seen.clock.advance(1)
+    expect(seen.copied).toEqual([FIRST_WORDS])
+    expect(seen.ran.length).toBe(1)
+    expect(seen.ran[0]!.slice(0, 3)).toEqual(['/usr/bin/osascript', '-l', 'JavaScript'])
+    expect(seen.ran[0]![3]).toMatch(/hooks\/find-mac\.js$/)
+    expect(seen.ran[0]!.join(' ')).not.toMatch(/India/) // The words stay on the clipboard, out of the command.
+    expect(seen.said).toEqual([...said])
+    await ui.unmount()
+  })
+}
+
+test('a click warns when its words are in another message too', { options: { macJump: true } }, async ($, on) => {
+  const reply = JSON.stringify({ type: 'assistant', uuid: 'r', message: { id: 'm', content: [{ type: 'text', text: 'You can answer "Build It".' }] } }) + '\n'
+  engine(on, { text: ask('a', '01', 'commit') + ask('b', '02', 'Build it') + reply + ask('c', '03', 'commit') + ask('d', '04', 'only here') }, {}, 'macos')
+  const { clock, said } = watch(on)
+  await run($)
+  const ui = await $.ui.mount(PANE)
+  for (const [id, count] of [['d', 0], ['a', 1], ['b', 2]] as const) {
+    await ui.press({ key: `jump:${id}` })
+    await clock.advance(1)
+    expect(said.length).toBe(count)
+  }
+  expect(said[0]).toBe('Those words are in this chat more than once, so the search may stop at another message.')
+  await ui.unmount()
+})
+
+test('a helper that fails to run leaves the next click working', { options: { macJump: true } }, async ($, on) => {
+  engine(on, { text: LOG }, {}, 'macos')
+  const { clock, ran, said } = watch(on, FAILS)
+  await run($)
+  const ui = await $.ui.mount(PANE)
+  for (const count of [1, 2]) {
+    await ui.press({ key: 'jump:u2b' })
+    await clock.advance(1)
+    expect(ran.length).toBe(count)
+    expect(said).toEqual(Array(count).fill(COPIED))
+  }
+  await ui.unmount()
+})
+
+test('the switch changes nothing on Linux', { options: { macJump: true } }, async ($, on) => {
+  engine(on, { text: LOG })
+  const { clock, ran, said } = watch(on)
+  await run($)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'jump:u2b' })
+  await clock.advance(1)
+  expect(ran.map(r => r[1]!.split('/').at(-1))).toEqual(['find.py'])
+  expect(said).toEqual([])
+  await ui.unmount()
+})
+
+for (const [platform, surface] of [
+  ['windows', 'desktop'],
+  ['wsl', 'desktop'],
+  ['unknown', 'desktop'],
+  ['macos', 'mobile'],
+  ['macos', 'terminal'],
+] as const) {
+  test(`the switch presses nothing on ${platform} for a click in ${surface}`, { options: { macJump: true } }, async ($, on) => {
+    engine(on, { text: LOG }, {}, platform)
+    const { clock, ran, said } = watch(on)
+    await run($)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'jump:u2b' })
+    await clock.advance(1)
+    expect(ran).toEqual([])
+    expect(said.length).toBe(1)
+    await ui.unmount()
+  })
+}
+
 // The kit refuses every plugin's scroll, so in the first two this is a refused one.
 for (const surface of ['terminal', 'vscode', 'mobile'] as const) {
   test(`a click in ${surface} starts no process: it copies the words and shows one message`, async ($, on) => {
@@ -214,7 +311,7 @@ async function clickToScroll(surface: string, id: string, scrolled: { deny?: str
       },
     })
   const $ = new Proxy({}, { get: (_, name: string) => noun(name) })
-  ;(register as any)((event: string, where: any, hook = where) => (hooks[`${event} ${where.component ?? ''}`.trim()] = hook))
+  ;(register as any)((event: string, where: any, hook = where) => (hooks[`${event} ${where.component ?? ''}`.trim()] = hook), {})
   await hooks['command.run']($)
   await hooks['ui.render Pane']($, { surface })
   calls.length = 0
